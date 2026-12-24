@@ -1,0 +1,39 @@
+name: Publish container
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, .github/workflows/publish.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: ghcr.io/thesamecat2/openscale-dust-9b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Authenticate to GitHub Container Registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push the Linux image
+        run: |
+          docker buildx build --platform linux/amd64 --push --provenance=false \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" - < Dockerfile
+      - name: Verify both published manifests
+        run: |
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" --raw > commit.json
+          docker buildx imagetools inspect "$IMAGE:latest" --raw > latest.json
+          cmp commit.json latest.json
+          jq -e '.layers | length > 1' commit.json
+          echo "$IMAGE@sha256:$(sha256sum commit.json | cut -d' ' -f1)"
